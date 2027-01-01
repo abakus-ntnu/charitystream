@@ -29,6 +29,31 @@ const parseCsv = (text: string) => {
   return rows;
 };
 
+const osloTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Europe/Oslo",
+  timeZoneName: "shortOffset",
+});
+
+const osloOffsetMs = (instant: number) => {
+  const offset = osloTime
+    .formatToParts(instant)
+    .find((part) => part.type === "timeZoneName")
+    ?.value.slice(3);
+  return Number(offset || 0) * 3_600_000;
+};
+
+const fromOsloWallTime = (local: number) => {
+  const guess = local - osloOffsetMs(local);
+  // A DST change can put the UTC instant on the other side of the
+  // transition from the clock reading interpreted as UTC.
+  const corrected = local - osloOffsetMs(guess);
+  if (corrected !== guess && corrected + osloOffsetMs(corrected) === local) {
+    return new Date(corrected);
+  }
+  // Keep the original choice for repeated or nonexistent clock times.
+  return new Date(guess);
+};
+
 export const parseSpleisCsv = (text: string) => {
   const [header, ...lines] = parseCsv(text.replace(/^\uFEFF/, ""));
   const [giver, hilsen, belop, dato] = ["giver", "hilsen", "beløp", "dato"].map(
@@ -55,17 +80,7 @@ export const parseSpleisCsv = (text: string) => {
       if (monthIndex < 0) return donation;
 
       const local = Date.UTC(+year, monthIndex, +day, +hour, +minute);
-      const offset = new Intl.DateTimeFormat("en-US", {
-        timeZone: "Europe/Oslo",
-        timeZoneName: "shortOffset",
-      })
-        .formatToParts(local)
-        .find((part) => part.type === "timeZoneName")
-        ?.value.slice(3);
-      return {
-        ...donation,
-        donatedAt: new Date(local - Number(offset || 0) * 3_600_000),
-      };
+      return { ...donation, donatedAt: fromOsloWallTime(local) };
     })
     .filter(
       (donation) => Number.isFinite(donation.amount) && donation.amount > 0
